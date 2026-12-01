@@ -32,7 +32,6 @@ Run:
 # ============================================================
 # IMPORTS
 # ============================================================
-
 import json
 import re
 from pathlib import Path
@@ -90,6 +89,91 @@ def sort_by_experience_order(values):
     known = [v for v in EXPERIENCE_ORDER if v in values]
     unknown = sorted(v for v in values if v not in EXPERIENCE_ORDER)
     return known + unknown
+
+
+# Logical (small -> large) ordering for the company dropdowns, instead of
+# the alphabetical order the metadata is saved in.
+SIZE_ORDER = [
+    "1 to 50 employees",
+    "51 to 200 employees",
+    "201 to 500 employees",
+    "501 to 1000 employees",
+    "1001 to 5000 employees",
+    "5001 to 10000 employees",
+    "10000+ employees",
+    "Unknown",
+]
+
+REVENUE_ORDER = [
+    "Less than $1 million (USD)",
+    "$1 to $5 million (USD)",
+    "$5 to $10 million (USD)",
+    "$10 to $25 million (USD)",
+    "$25 to $50 million (USD)",
+    "$50 to $100 million (USD)",
+    "$100 to $500 million (USD)",
+    "$500 million to $1 billion (USD)",
+    "$1 to $2 billion (USD)",
+    "$2 to $5 billion (USD)",
+    "$5 to $10 billion (USD)",
+    "$10+ billion (USD)",
+    "Unknown / Non-Applicable",
+]
+
+
+def sort_by_order(values, order):
+    """Sort `values` following `order`; unknown values go last, alphabetically."""
+    known = [v for v in order if v in values]
+    unknown = sorted(v for v in values if v not in order)
+    return known + unknown
+
+
+def default_index(options, preferred):
+    """Index of `preferred` in `options`, or 0 if it is not there."""
+    return options.index(preferred) if preferred in options else 0
+
+
+def build_model_row(
+    role,
+    state,
+    experience,
+    sector,
+    size,
+    ownership,
+    revenue,
+    rating,
+    company_age,
+    remote,
+    senior,
+    manager,
+    skill_columns,
+    selected_skills,
+):
+    """One dictionary with every input the salary model may need.
+
+    The model only reads the columns listed in its metadata, so extra
+    keys are harmless. Used for both the preview table and the prediction.
+    """
+    row = {
+        "Job_Simplified": role,
+        "Job_State": state,
+        "Experience_Group": experience,
+        "Sector": sector,
+        "Size": size,
+        "Type of ownership": ownership,
+        "Revenue": revenue,
+        "Rating": rating,
+        "Company_Age": company_age,
+        "Remote_Job": int(remote),
+        "Senior_Flag": int(senior),
+        "Manager_Flag": int(manager),
+    }
+
+    for skill_column in skill_columns:
+        skill_name = skill_column.replace("_yn", "")
+        row[skill_column] = 1 if skill_name in selected_skills else 0
+
+    return row
 
 # US state code -> full name, used to display readable state/country
 # labels in the Geography tab and the salary predictor instead of raw
@@ -184,7 +268,7 @@ color: #666666;
 .section-title {{
 font-size: 1.4rem;
 font-weight: 700;
-color: {PURPLE["dark"]};
+color: {PURPLE["mauve"]};
 margin-top: 0.8rem;
 margin-bottom: 0.8rem;
 }}
@@ -216,14 +300,14 @@ unsafe_allow_html=True,
 
 BASE_DIR = Path(__file__).resolve().parent
 
-DATA_PATH = BASE_DIR / "featured_jobs.csv"
+DATA_PATH = BASE_DIR / "notebook/featured_jobs.csv"
 MODEL_PATH = BASE_DIR / "salary_prediction_model.pkl"
 
 META_PATH = BASE_DIR / "salary_prediction_meta.json"
 
 
 # ============================================================
-# DATA LOADING
+# DATA LOADING  
 # ============================================================
 
 @st.cache_data
@@ -274,8 +358,8 @@ if not DATA_PATH.exists():
     )
 
     st.info(
-        "Make sure `featured_jobs1.csv` exists inside the "
-        "`data` folder."
+        "Make sure `featured_jobs.csv` is in the same folder as "
+        "`app.py`."
     )
 
     st.stop()
@@ -682,26 +766,34 @@ with tab_salary:
             - filtered["Avg_Salary"].min()
         )
 
+        # Only compare experience groups that state a requirement
+        # (not "Unknown") and have at least 15 postings, so a group
+        # with a handful of postings can't be called the top payer.
+        _known_exp = filtered[filtered["Experience_Group"] != "Unknown"]
+        _exp_counts = _known_exp["Experience_Group"].value_counts()
+        _big_exp_groups = _exp_counts[_exp_counts >= 15].index
+
         exp_salary_avg = (
-            filtered
+            _known_exp[_known_exp["Experience_Group"].isin(_big_exp_groups)]
             .groupby("Experience_Group")["Avg_Salary"]
             .mean()
             .sort_values(ascending=False)
         )
 
-        top_exp_group = (
-            exp_salary_avg.index[0]
-            if len(exp_salary_avg) > 0
-            else "N/A"
-        )
+        if len(exp_salary_avg) > 0:
+            exp_sentence = (
+                f"Postings requiring **{exp_salary_avg.index[0]}** of "
+                f"experience command the highest average pay. "
+            )
+        else:
+            exp_sentence = ""
 
         st.info(
             f"💡 **{highest_role}** roles pay the most in the current "
             f"selection, averaging **\\${highest_role_salary:.0f}K** — "
             f"compared to **\\${lowest_role_salary:.0f}K** for "
             f"**{lowest_role}**, the lowest-paying role shown. "
-            f"Postings requiring **{top_exp_group}** of experience "
-            f"command the highest average pay. Salaries in this view "
+            f"{exp_sentence}Salaries in this view "
             f"range across **\\${salary_spread:.0f}K**."
         )
 
@@ -891,10 +983,7 @@ with tab_salary:
             # Top of the upper whisker (capped at the group's actual
             # max), so the label sits above the box/whisker instead
             # of colliding with outlier dots or the box itself.
-            whisker_top = min(
-                q3 + 1.5 * iqr,
-                role_data.max(),
-            )
+            whisker_top = role_data.max()
 
             label_text = f"${role_median:,.0f}K"
             if is_low_sample:
@@ -988,7 +1077,13 @@ with tab_roles:
         top_role_count = role_counts.iloc[0]
         top_role_pct = (top_role_count / len(filtered)) * 100
 
-        exp_mode_counts = filtered["Experience_Group"].value_counts()
+        exp_mode_counts = (
+            filtered.loc[
+                filtered["Experience_Group"] != "Unknown",
+                "Experience_Group",
+            ]
+            .value_counts()
+        )
 
         top_exp_name = (
             exp_mode_counts.index[0]
@@ -1481,7 +1576,7 @@ with tab_predict:
             Run your training script:
 
             ```bash
-            python train_model.py
+            python 04_model_training.py
             ```
 
             This should create:
@@ -1534,8 +1629,8 @@ with tab_predict:
 
         n_rows = int(
             model_meta.get(
-                "n_rows",
-                len(df),
+                "n_train",
+                model_meta.get("n_rows", len(df)),
             )
         )
 
@@ -1721,6 +1816,96 @@ with tab_predict:
 
 
         # ====================================================
+        # SENIORITY AND COMPANY
+        # ====================================================
+
+        has_company_inputs = "Sector" in model_meta.get(
+            "categorical_features",
+            [],
+        )
+
+        sector_input = size_input = ownership_input = revenue_input = None
+        senior_input = manager_input = False
+
+        if has_company_inputs:
+
+            st.markdown(
+                "### 🏢 Seniority and Company"
+            )
+
+            cat_options = model_meta["categorical_options"]
+
+            sector_options = cat_options.get("Sector", [])
+            size_options = sort_by_order(
+                cat_options.get("Size", []),
+                SIZE_ORDER,
+            )
+            ownership_options = cat_options.get("Type of ownership", [])
+            revenue_options = sort_by_order(
+                cat_options.get("Revenue", []),
+                REVENUE_ORDER,
+            )
+
+            # Start from the most common value in the dataset, so the
+            # default combination looks like a typical posting.
+            def most_common(column):
+                if column in df.columns and df[column].notna().any():
+                    return df[column].mode().iloc[0]
+                return None
+
+            company_col1, company_col2 = st.columns(2)
+
+            with company_col1:
+
+                sector_input = st.selectbox(
+                    "Sector",
+                    options=sector_options,
+                    index=default_index(sector_options, most_common("Sector")),
+                )
+
+                ownership_input = st.selectbox(
+                    "Type of ownership",
+                    options=ownership_options,
+                    index=default_index(
+                        ownership_options,
+                        most_common("Type of ownership"),
+                    ),
+                )
+
+                senior_input = st.checkbox(
+                    "Senior / lead title"
+                )
+
+            with company_col2:
+
+                size_input = st.selectbox(
+                    "Size",
+                    options=size_options,
+                    index=default_index(size_options, most_common("Size")),
+                )
+
+                revenue_input = st.selectbox(
+                    "Revenue",
+                    options=revenue_options,
+                    index=default_index(
+                        revenue_options,
+                        most_common("Revenue"),
+                    ),
+                )
+
+                manager_input = st.checkbox(
+                    "Manager / director title"
+                )
+
+            st.caption(
+                "Tip: choose realistic combinations (for example, a very "
+                "small company is unlikely to have billions in revenue). "
+                "The model only learned from combinations that appear in "
+                "the dataset."
+            )
+
+
+        # ====================================================
         # SKILLS
         # ====================================================
 
@@ -1760,36 +1945,22 @@ with tab_predict:
             "🔍 Preview model input"
         ):
 
-            preview_row = {
-                "Job_Simplified": role_input,
-                "Job_State": state_input,
-                "Experience_Group": experience_input,
-                "Rating": rating_input,
-                "Company_Age": age_input,
-                "Remote_Job": int(
-                    remote_input
-                ),
-            }
-
-            for skill_column in skill_columns:
-
-                skill_name = (
-                    skill_column
-                    .replace(
-                        "_yn",
-                        "",
-                    )
-                )
-
-                preview_row[
-                    skill_column
-                ] = (
-                    1
-                    if skill_name
-                    in selected_skills
-                    else 0
-                )
-
+            preview_row = build_model_row(
+                role_input,
+                state_input,
+                experience_input,
+                sector_input,
+                size_input,
+                ownership_input,
+                revenue_input,
+                rating_input,
+                age_input,
+                remote_input,
+                senior_input,
+                manager_input,
+                skill_columns,
+                selected_skills,
+            )
 
             preview_df = pd.DataFrame(
                 [preview_row]
@@ -1825,40 +1996,22 @@ with tab_predict:
                 # BUILD INPUT ROW
                 # --------------------------------------------
 
-                row = {
-                    "Job_Simplified": role_input,
-                    "Job_State": state_input,
-                    "Experience_Group": experience_input,
-                    "Rating": rating_input,
-                    "Company_Age": age_input,
-                    "Remote_Job": int(
-                        remote_input
-                    ),
-                }
-
-
-                # --------------------------------------------
-                # ADD ALL SKILL COLUMNS
-                # --------------------------------------------
-
-                for skill_column in skill_columns:
-
-                    skill_name = (
-                        skill_column
-                        .replace(
-                            "_yn",
-                            "",
-                        )
-                    )
-
-                    row[
-                        skill_column
-                    ] = (
-                        1
-                        if skill_name
-                        in selected_skills
-                        else 0
-                    )
+                row = build_model_row(
+                    role_input,
+                    state_input,
+                    experience_input,
+                    sector_input,
+                    size_input,
+                    ownership_input,
+                    revenue_input,
+                    rating_input,
+                    age_input,
+                    remote_input,
+                    senior_input,
+                    manager_input,
+                    skill_columns,
+                    selected_skills,
+                )
 
 
                 # --------------------------------------------
@@ -2036,7 +2189,7 @@ unsafe_allow_html=True,
                     upper,
                     color=PURPLE["mauve"],
                     alpha=0.18,
-                    label=f"Estimated range (±MAE): ${lower:,.0f}K–${upper:,.0f}K",
+                    label=f"Estimated range (±MAE): \\${lower:,.0f}K–\\${upper:,.0f}K",
                 )
 
                 ax.axvline(
@@ -2161,6 +2314,18 @@ unsafe_allow_html=True,
                     st.metric(
                         "Work Type",
                         "Remote" if remote_input else "In-Person",
+                    )
+
+
+                if has_company_inputs:
+
+                    st.caption(
+                        f"Company: {sector_input} · {size_input} · "
+                        f"{ownership_input} · {revenue_input}  |  "
+                        f"Senior / lead title: "
+                        f"{'yes' if senior_input else 'no'}  ·  "
+                        f"Manager / director title: "
+                        f"{'yes' if manager_input else 'no'}"
                     )
 
 
