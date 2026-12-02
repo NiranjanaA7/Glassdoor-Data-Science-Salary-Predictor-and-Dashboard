@@ -1,37 +1,14 @@
 """
-Glassdoor Data Science Jobs Dashboard
-=====================================
+Data Science Jobs Dashboard (Glassdoor data)
 
-Interactive Streamlit dashboard built from:
-    notebook/featured_jobs.csv
+Streamlit app. It reads notebook/featured_jobs.csv and the two model files
+made by 04_model_training.py (salary_prediction_model.pkl and
+salary_prediction_meta.json).
 
-Includes:
-    • Key metrics
-    • Salary distribution
-    • Salary by job role
-    • Job-role distribution
-    • Experience distribution
-    • Remote vs in-person
-    • Top technical skills
-    • Top hiring states
-    • Interactive filtered data
-    • CSV download
-    • AI salary prediction
-
-The salary prediction model is produced by:
-    04_model_training.py
-
-Required model files:
-    salary_prediction_model.pkl
-    salary_prediction_meta.json
-
-Run:
-    python -m streamlit run app.py
+Run:  python -m streamlit run app.py
 """
 
-# ============================================================
-# IMPORTS
-# ============================================================
+# ---- Imports ----
 
 import json
 import re
@@ -44,9 +21,7 @@ import seaborn as sns
 import streamlit as st
 
 
-# ============================================================
-# PAGE CONFIG
-# ============================================================
+# ---- Page config ----
 
 st.set_page_config(
     page_title="Data Science Jobs Dashboard",
@@ -56,9 +31,7 @@ st.set_page_config(
 )
 
 
-# ============================================================
-# THEME / COLORS
-# ============================================================
+# ---- Theme and colors ----
 
 PURPLE = {
     "dark": "#4B0082",
@@ -67,13 +40,8 @@ PURPLE = {
     "very_light": "#F5F0FA",
 }
 
-# Canonical, human-logical ordering for Experience_Group. This exists
-# because the raw values are plain strings ("0-2 Years", "10+ Years",
-# "3-5 Years", "6-10 Years"), and sorting them alphabetically (as
-# Python's sorted() does when the model metadata was built) produces
-# 0-2, 10+, 3-5, 6-10 instead of the intended youngest -> most senior
-# progression. Anything that lists or orders experience buckets --
-# charts, dropdowns -- should sort against this list, not alphabetically.
+# Order for the experience buckets. Sorting the strings alphabetically puts
+# '10+ Years' before '3-5 Years', so I sort against this list instead.
 EXPERIENCE_ORDER = [
     "0-2 Years",
     "3-5 Years",
@@ -84,16 +52,13 @@ EXPERIENCE_ORDER = [
 
 
 def sort_by_experience_order(values):
-    """Return `values` sorted into EXPERIENCE_ORDER; anything not in
-    the canonical list (shouldn't normally happen) is appended at the
-    end, alphabetically, rather than silently dropped."""
+    """Sort values into EXPERIENCE_ORDER. Anything unexpected goes at the end."""
     known = [v for v in EXPERIENCE_ORDER if v in values]
     unknown = sorted(v for v in values if v not in EXPERIENCE_ORDER)
     return known + unknown
 
 
-# Logical (small -> large) ordering for the company dropdowns, instead of
-# the alphabetical order the metadata is saved in.
+# Small to large, instead of alphabetical order.
 SIZE_ORDER = [
     "1 to 50 employees",
     "51 to 200 employees",
@@ -123,14 +88,14 @@ REVENUE_ORDER = [
 
 
 def sort_by_order(values, order):
-    """Sort `values` following `order`; unknown values go last, alphabetically."""
+    """Same idea for any order list. Unknown values go last."""
     known = [v for v in order if v in values]
     unknown = sorted(v for v in values if v not in order)
     return known + unknown
 
 
 def default_index(options, preferred):
-    """Index of `preferred` in `options`, or 0 if it is not there."""
+    """Index of `preferred` in `options`, or 0 if it is missing."""
     return options.index(preferred) if preferred in options else 0
 
 
@@ -150,10 +115,9 @@ def build_model_row(
     skill_columns,
     selected_skills,
 ):
-    """One dictionary with every input the salary model may need.
+    """Dict of inputs for the model (used for the preview and the prediction).
 
-    The model only reads the columns listed in its metadata, so extra
-    keys are harmless. Used for both the preview table and the prediction.
+    Extra keys are fine, the model only reads the columns it was trained on.
     """
     row = {
         "Job_Simplified": role,
@@ -176,10 +140,7 @@ def build_model_row(
 
     return row
 
-# US state code -> full name, used to display readable state/country
-# labels in the Geography tab and the salary predictor instead of raw
-# two-letter USPS codes. The underlying values passed to the model /
-# used for filtering stay as the original codes.
+# State codes to full names for display. The model and filters still use the codes.
 US_STATES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas",
     "CA": "California", "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware",
@@ -199,7 +160,7 @@ US_STATES = {
 
 
 def state_full_name(code):
-    """Return the full state name for a USPS code, or the code itself if unknown."""
+    """Full state name for a code, or the code itself if unknown."""
     code = str(code).strip().upper()
     return US_STATES.get(code, code)
 
@@ -212,13 +173,9 @@ plt.rcParams["xtick.color"] = "#444444"
 plt.rcParams["ytick.color"] = "#444444"
 
 
-# ============================================================
-# CUSTOM CSS
-# ============================================================
-# NOTE: every line below starts at column 0. Markdown treats any
-# line indented 4+ spaces as a literal code block, which was
-# silently breaking the CSS/HTML rendering further down in the
-# original file (visible as raw "<div ...>" text on screen).
+# ---- Custom CSS ----
+# Keep these lines at column 0. Markdown treats lines indented 4+ spaces
+# as a code block, so the CSS would show up as plain text.
 
 st.markdown(
 f"""
@@ -295,9 +252,7 @@ unsafe_allow_html=True,
 )
 
 
-# ============================================================
-# PROJECT PATHS
-# ============================================================
+# ---- File paths ----
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -307,23 +262,19 @@ MODEL_PATH = BASE_DIR / "salary_prediction_model.pkl"
 META_PATH = BASE_DIR / "salary_prediction_meta.json"
 
 
-# ============================================================
-# DATA LOADING
-# ============================================================
+# ---- Loading data ----
 
 @st.cache_data
 def load_data(path):
-    """Load engineered dashboard dataset."""
+    """Load the featured dataset."""
     return pd.read_csv(path)
 
 
 @st.cache_resource
 def load_model(model_path, meta_path):
-    """
-    Load trained sklearn pipeline and metadata.
+    """Load the model and its metadata.
 
-    Returns:
-        (model, metadata)
+    Returns (model, metadata), or (None, None) if either file is missing.
     """
 
     if not model_path.exists():
@@ -344,9 +295,7 @@ def load_model(model_path, meta_path):
     return model, metadata
 
 
-# ============================================================
-# LOAD DATASET
-# ============================================================
+# ---- Load the dataset ----
 
 if not DATA_PATH.exists():
 
@@ -382,9 +331,7 @@ except Exception as error:
     st.stop()
 
 
-# ============================================================
-# LOAD MODEL
-# ============================================================
+# ---- Load the model ----
 
 try:
 
@@ -403,14 +350,9 @@ except Exception as error:
     )
 
 
-# ============================================================
-# HEADER
-# ============================================================
-# Flattened to column 0 with NO blank line between the title and
-# subtitle divs. A blank line in the middle of this block causes
-# Streamlit/CommonMark to close the first HTML block there, and the
-# subtitle div (previously indented 4 spaces) then got parsed as an
-# indented code block instead of HTML — that's the bug you saw.
+# ---- Header ----
+# Keep this at column 0 with no blank line inside. A blank line or a
+# 4-space indent makes markdown show the divs as plain code.
 
 st.markdown(
 """
@@ -428,9 +370,7 @@ for a hypothetical job posting.
 unsafe_allow_html=True,
 )
 
-# ============================================================
-# SIDEBAR
-# ============================================================
+# ---- Sidebar ----
 
 st.sidebar.title("🔎 Dashboard Filters")
 
@@ -439,9 +379,7 @@ st.sidebar.caption(
 )
 
 
-# ------------------------------------------------------------
-# JOB ROLE FILTER
-# ------------------------------------------------------------
+# ---- Job role filter ----
 
 if "Job_Simplified" in df.columns:
 
@@ -463,9 +401,7 @@ else:
     selected_roles = []
 
 
-# ------------------------------------------------------------
-# STATE FILTER
-# ------------------------------------------------------------
+# ---- State filter ----
 
 if "Job_State" in df.columns:
 
@@ -488,9 +424,7 @@ else:
     selected_states = []
 
 
-# ------------------------------------------------------------
-# REMOTE FILTER
-# ------------------------------------------------------------
+# ---- Remote filter ----
 
 remote_option = st.sidebar.radio(
     "Work Type",
@@ -503,9 +437,7 @@ remote_option = st.sidebar.radio(
 )
 
 
-# ------------------------------------------------------------
-# SALARY FILTER
-# ------------------------------------------------------------
+# ---- Salary filter ----
 
 salary_min = int(
     df["Avg_Salary"].min()
@@ -526,9 +458,7 @@ salary_range = st.sidebar.slider(
 )
 
 
-# ------------------------------------------------------------
-# SIDEBAR INFO
-# ------------------------------------------------------------
+# ---- Sidebar info ----
 
 st.sidebar.markdown("---")
 
@@ -547,9 +477,7 @@ st.sidebar.caption(
 )
 
 
-# ============================================================
-# APPLY FILTERS
-# ============================================================
+# ---- Apply the filters ----
 
 filtered = df.copy()
 
@@ -601,9 +529,7 @@ elif remote_option == "In-Person Only":
     ]
 
 
-# ============================================================
-# EMPTY FILTER RESULT
-# ============================================================
+# ---- Nothing matches the filters ----
 
 if filtered.empty:
 
@@ -619,9 +545,7 @@ if filtered.empty:
     st.stop()
 
 
-# ============================================================
-# KEY METRICS
-# ============================================================
+# ---- Key metrics ----
 
 skill_cols_all = [
     column
@@ -709,9 +633,7 @@ with k5:
 st.markdown("---")
 
 
-# ============================================================
-# TABS
-# ============================================================
+# ---- Tabs ----
 
 (
     tab_salary,
@@ -732,9 +654,7 @@ st.markdown("---")
 )
 
 
-# ============================================================
-# SALARY TAB
-# ============================================================
+# ---- Salary tab ----
 
 with tab_salary:
 
@@ -742,11 +662,8 @@ with tab_salary:
         "💰 Salary Analysis"
     )
 
-    # ----------------------------------------------------------
-    # AUTO-GENERATED NARRATIVE
-    # ----------------------------------------------------------
-    # Recomputed from `filtered`, so it updates with the sidebar
-    # filters instead of describing the whole unfiltered dataset.
+    # ---- Insight text ----
+    # Built from `filtered`, so the text changes with the sidebar filters.
 
     role_salary_avg = (
         filtered
@@ -768,9 +685,8 @@ with tab_salary:
             - filtered["Avg_Salary"].min()
         )
 
-        # Only compare experience groups that state a requirement
-        # (not "Unknown") and have at least 15 postings, so a group
-        # with a handful of postings can't be called the top payer.
+        # Skip 'Unknown' and groups under 15 postings, so a tiny group
+        # can't come out as the top payer.
         _known_exp = filtered[filtered["Experience_Group"] != "Unknown"]
         _exp_counts = _known_exp["Experience_Group"].value_counts()
         _big_exp_groups = _exp_counts[_exp_counts >= 15].index
@@ -790,11 +706,22 @@ with tab_salary:
         else:
             exp_sentence = ""
 
+        if len(role_salary_avg) > 1:
+            role_sentence = (
+                f"**{highest_role}** roles pay the most in the current "
+                f"selection, averaging **\\${highest_role_salary:.0f}K** — "
+                f"compared to **\\${lowest_role_salary:.0f}K** for "
+                f"**{lowest_role}**, the lowest-paying role shown. "
+            )
+        else:
+            role_sentence = (
+                f"**{highest_role}** postings average "
+                f"**\\${highest_role_salary:.0f}K** in the current "
+                f"selection. "
+            )
+
         st.info(
-            f"💡 **{highest_role}** roles pay the most in the current "
-            f"selection, averaging **\\${highest_role_salary:.0f}K** — "
-            f"compared to **\\${lowest_role_salary:.0f}K** for "
-            f"**{lowest_role}**, the lowest-paying role shown. "
+            f"💡 {role_sentence}"
             f"{exp_sentence}Salaries in this view "
             f"range across **\\${salary_spread:.0f}K**."
         )
@@ -802,9 +729,7 @@ with tab_salary:
     col1, col2 = st.columns(2)
 
 
-    # --------------------------------------------------------
-    # SALARY DISTRIBUTION
-    # --------------------------------------------------------
+    # ---- Salary distribution ----
 
     with col1:
 
@@ -820,9 +745,8 @@ with tab_salary:
             ax=ax,
         )
 
-        # Mean and median called out directly on the chart, so the
-        # story ("where does pay typically land, and is it skewed?")
-        # doesn't require the reader to eyeball the histogram shape.
+        # Mean and median lines on the chart, so you don't have to guess them
+        # from the shape.
         salary_mean = filtered["Avg_Salary"].mean()
         salary_median = filtered["Avg_Salary"].median()
 
@@ -847,10 +771,8 @@ with tab_salary:
             fontsize=9,
         )
 
-        # Sample size in the title so the shape of the histogram is
-        # never read without knowing how many postings it's built
-        # from (a 25-bin histogram over a handful of filtered rows
-        # looks very different from one over the full dataset).
+        # Put n in the title. A histogram of a few rows looks very different
+        # from one of the full data.
         ax.set_title(
             f"Salary Distribution (n = {len(filtered)})"
         )
@@ -873,9 +795,7 @@ with tab_salary:
         plt.close(fig)
 
 
-    # --------------------------------------------------------
-    # SALARY BY ROLE
-    # --------------------------------------------------------
+    # ---- Salary by role ----
 
     with col2:
 
@@ -884,7 +804,7 @@ with tab_salary:
             .groupby("Job_Simplified")[
                 "Avg_Salary"
             ]
-            .mean()
+            .median()
             .sort_values(
                 ascending=False
             )
@@ -924,18 +844,10 @@ with tab_salary:
             "Average Salary (K USD)"
         )
 
-        # --------------------------------------------------------
-        # MEDIAN LABELS + LOW-SAMPLE FLAGGING
-        # --------------------------------------------------------
-        # A box plot alone makes people compare fuzzy shapes to read
-        # off a number. Printing the exact median in dollars above
-        # each box turns "eyeball which box sits higher" into "read
-        # the number" -- the box shape is still there for anyone who
-        # wants spread/outliers, but it's no longer required just to
-        # get the headline figure. Roles built from very few postings
-        # (e.g. Director, n=8) are visually flagged (hatching + lighter
-        # fill) so a confident-looking median doesn't get read with
-        # the same trust as one built from 100+ postings.
+        # ---- Median labels and low-sample flag ----
+        # Print the median above each box so you can read the number straight off
+        # the chart. Roles with very few postings (like Director, n=8) get hatching
+        # and a lighter fill, so they aren't trusted as much as roles with 100+.
 
         overall_median = filtered["Avg_Salary"].median()
 
@@ -953,6 +865,10 @@ with tab_salary:
 
         low_sample_roles = []
 
+        # Keep all median labels in one row above the highest salary so they
+        # don't overlap the boxes or outlier dots.
+        label_y = filtered["Avg_Salary"].max() * 1.04
+
         for i, role in enumerate(order):
 
             role_data = filtered.loc[
@@ -967,8 +883,7 @@ with tab_salary:
             if is_low_sample:
                 low_sample_roles.append(role)
 
-            # Flag low-sample boxes with hatching + reduced opacity
-            # instead of the solid fill every other box gets.
+            # Hatching and a lighter fill for low-sample boxes.
             if i < len(ax.patches):
 
                 box_patch = ax.patches[i]
@@ -978,22 +893,13 @@ with tab_salary:
                     box_patch.set_alpha(0.55)
                     box_patch.set_edgecolor(PURPLE["dark"])
 
-            q3 = role_data.quantile(0.75)
-            q1 = role_data.quantile(0.25)
-            iqr = q3 - q1
-
-            # Top of the upper whisker (capped at the group's actual
-            # max), so the label sits above the box/whisker instead
-            # of colliding with outlier dots or the box itself.
-            whisker_top = role_data.max()
-
             label_text = f"${role_median:,.0f}K"
             if is_low_sample:
                 label_text += "*"
 
             ax.text(
                 i,
-                whisker_top + (ax.get_ylim()[1] * 0.02),
+                label_y,
                 label_text,
                 ha="center",
                 va="bottom",
@@ -1002,17 +908,13 @@ with tab_salary:
                 color=PURPLE["dark"],
             )
 
-        # Headroom so the median labels never get clipped at the top
-        # of the chart.
+        # Leave room at the top so the labels don't get cut off.
         ax.set_ylim(
             ax.get_ylim()[0],
-            ax.get_ylim()[1] * 1.12,
+            label_y * 1.10,
         )
 
-        # Sample size per role, right on the x-tick label. A box built
-        # from 5 postings and a box built from 150 postings should not
-        # look equally trustworthy, so the count goes on the axis
-        # itself instead of requiring a trip to another tab.
+        # Put n on each x-axis label, so you can see how many postings are behind each box.
         ax.set_xticks(
             range(len(order))
         )
@@ -1038,12 +940,12 @@ with tab_salary:
 
         plt.close(fig)
 
-        # Real, legible text below the chart instead of tiny in-figure
-        # captions -- explains the reference line, the mean marker,
-        # and (only when relevant) the low-sample hatching.
+        # Caption under the chart: explains the dotted line, the mean marker and
+        # (only if needed) the hatching.
         caption_text = (
             f"Dotted line = overall median (**${overall_median:,.0f}K**) · "
-            "diamond ◆ = mean · bold number = per-role median."
+            "diamond ◆ = mean · bold number = per-role median · "
+            "boxes sorted by median."
         )
 
         if low_sample_roles:
@@ -1057,9 +959,7 @@ with tab_salary:
         st.caption(caption_text)
 
 
-# ============================================================
-# ROLES & EXPERIENCE
-# ============================================================
+# ---- Roles and experience tab ----
 
 with tab_roles:
 
@@ -1067,9 +967,7 @@ with tab_roles:
         "👩‍💻 Roles & Experience"
     )
 
-    # ----------------------------------------------------------
-    # AUTO-GENERATED NARRATIVE
-    # ----------------------------------------------------------
+    # ---- Insight text ----
 
     role_counts = filtered["Job_Simplified"].value_counts()
 
@@ -1093,28 +991,51 @@ with tab_roles:
             else "N/A"
         )
 
+        n_stated_exp = int(exp_mode_counts.sum())
+
         top_exp_pct = (
-            (exp_mode_counts.iloc[0] / len(filtered)) * 100
-            if len(exp_mode_counts) > 0
+            (exp_mode_counts.iloc[0] / n_stated_exp) * 100
+            if n_stated_exp > 0
             else 0
+        )
+
+        pct_no_exp = (
+            (1 - n_stated_exp / len(filtered)) * 100
         )
 
         remote_pct = filtered["Remote_Job"].mean() * 100
 
+        if len(role_counts) > 1:
+            role_text = (
+                f"**{top_role_name}** is the most common role in the "
+                f"current selection, making up **{top_role_pct:.0f}%** "
+                f"of postings. "
+            )
+        else:
+            role_text = (
+                f"The current selection contains only "
+                f"**{top_role_name}** postings. "
+            )
+
+        if n_stated_exp > 0:
+            exp_text = (
+                f"Among postings that state an experience requirement, "
+                f"**{top_exp_name}** is the most common "
+                f"(**{top_exp_pct:.0f}%** of those); "
+                f"**{pct_no_exp:.0f}%** of postings do not state one. "
+            )
+        else:
+            exp_text = "No posting in this selection states an experience requirement. "
+
         st.info(
-            f"💡 **{top_role_name}** is the most common role in the "
-            f"current selection, making up **{top_role_pct:.0f}%** of "
-            f"postings. Most listings ask for **{top_exp_name}** of "
-            f"experience (**{top_exp_pct:.0f}%** of postings), and "
-            f"only **{remote_pct:.0f}%** are remote."
+            f"💡 {role_text}{exp_text}"
+            f"Remote postings make up **{remote_pct:.0f}%** of this selection."
         )
 
     col1, col2, col3 = st.columns(3)
 
 
-    # --------------------------------------------------------
-    # JOB ROLE DISTRIBUTION
-    # --------------------------------------------------------
+    # ---- Job role distribution ----
 
     with col1:
 
@@ -1147,9 +1068,7 @@ with tab_roles:
             "Job Role"
         )
 
-        # Count + percentage of the filtered total at the end of each
-        # bar, same treatment now applied to every chart in the
-        # dashboard so no bar is left as a bare, unlabeled shape.
+        # Count and % at the end of each bar.
         total_roles = len(filtered)
 
         ax.bar_label(
@@ -1161,8 +1080,7 @@ with tab_roles:
             padding=3,
         )
 
-        # Headroom on the right so the wider "count (pct%)" labels
-        # never get clipped at the edge of the chart.
+        # Extra space on the right so the labels fit.
         ax.set_xlim(
             0,
             ax.get_xlim()[1] * 1.18,
@@ -1178,9 +1096,7 @@ with tab_roles:
         plt.close(fig)
 
 
-    # --------------------------------------------------------
-    # EXPERIENCE
-    # --------------------------------------------------------
+    # ---- Experience ----
 
     with col2:
 
@@ -1254,9 +1170,7 @@ with tab_roles:
         plt.close(fig)
 
 
-    # --------------------------------------------------------
-    # REMOTE VS IN-PERSON
-    # --------------------------------------------------------
+    # ---- Remote vs in-person ----
 
     with col3:
 
@@ -1264,11 +1178,8 @@ with tab_roles:
             figsize=(6, 5)
         )
 
-        # Computed manually (not via sns.countplot) and reindexed to
-        # always include both categories -- countplot silently drops
-        # a category's bar entirely when its count is 0 (e.g. filtering
-        # to a state/role with no remote postings), which left that
-        # bar's count-and-percentage label with nothing to attach to.
+        # Count by hand and reindex to [0, 1]. countplot drops a category that has
+        # no rows, and then its label has no bar to sit on.
         remote_counts = (
             filtered["Remote_Job"]
             .value_counts()
@@ -1283,10 +1194,7 @@ with tab_roles:
             ax=ax,
         )
 
-        # Count and percentage on each bar, so the split is read as
-        # "447 postings, 96%" instead of guessed from bar height. This
-        # always runs for both bars, including a "0 (0%)" label when a
-        # category is empty under the current filters.
+        # Count and % on each bar. This also writes '0 (0%)' when a category is empty.
         total_remote_chart = len(filtered)
 
         for i, count in enumerate(remote_counts.values):
@@ -1330,9 +1238,7 @@ with tab_roles:
         plt.close(fig)
 
 
-# ============================================================
-# SKILLS TAB
-# ============================================================
+# ---- Skills tab ----
 
 with tab_skills:
 
@@ -1359,9 +1265,7 @@ with tab_skills:
             )
         )
 
-        # ------------------------------------------------------
-        # AUTO-GENERATED NARRATIVE
-        # ------------------------------------------------------
+        # ---- Insight text ----
 
         if len(skill_counts) > 0:
 
@@ -1385,9 +1289,7 @@ with tab_skills:
                 f"appearing in only **{rarest_pct:.0f}%** of postings."
             )
 
-        # ------------------------------------------------------
-        # SKILL BAR CHART
-        # ------------------------------------------------------
+        # ---- Skill bar chart ----
 
         n_skills = len(skill_counts)
         fig_height = max(6, 0.45 * n_skills)
@@ -1435,9 +1337,7 @@ with tab_skills:
     else:
 
         st.info("No `*_yn` skill columns were found.")
-# ============================================================
-# GEOGRAPHY TAB
-# ============================================================
+# ---- Geography tab ----
 
 with tab_geo:
 
@@ -1454,9 +1354,7 @@ with tab_geo:
         for code in state_counts.index
     ]
 
-    # ------------------------------------------------------------
-    # AUTO-GENERATED NARRATIVE
-    # ------------------------------------------------------------
+    # ---- Insight text ----
 
     if len(full_state_counts) > 0:
 
@@ -1488,8 +1386,7 @@ with tab_geo:
         ax=ax,
     )
 
-    # Count + percentage of the filtered total at the end of each
-    # state's bar.
+    # Count and % at the end of each bar.
     total_states = len(filtered)
 
     ax.bar_label(
@@ -1501,16 +1398,13 @@ with tab_geo:
         padding=3,
     )
 
-    # Headroom so the wider "count (pct%)" labels aren't clipped.
+    # Extra space on the right so the labels fit.
     ax.set_xlim(
         0,
         ax.get_xlim()[1] * 1.18,
     )
 
-    # Make the top-15 cutoff explicit in the title -- otherwise a
-    # filtered view with fewer than 15 states on screen looks
-    # identical to "this chart is always capped at 15", when it's
-    # actually showing every state that matched the current filter.
+    # Say 'top 15 of N' in the title, so it's clear when fewer than 15 states are shown.
     n_states_total = len(full_state_counts)
     n_states_shown = len(state_counts)
 
@@ -1544,9 +1438,7 @@ with tab_geo:
     plt.close(fig)
 
 
-# ============================================================
-# PREDICT SALARY TAB
-# ============================================================
+# ---- Predict salary tab ----
 
 with tab_predict:
 
@@ -1561,9 +1453,7 @@ with tab_predict:
     )
 
 
-    # --------------------------------------------------------
-    # MODEL NOT AVAILABLE
-    # --------------------------------------------------------
+    # ---- No model found ----
 
     if model is None:
 
@@ -1594,15 +1484,11 @@ with tab_predict:
         )
 
 
-    # --------------------------------------------------------
-    # MODEL AVAILABLE
-    # --------------------------------------------------------
+    # ---- Model found ----
 
     else:
 
-        # ====================================================
-        # MODEL INFORMATION
-        # ====================================================
+        # ---- Model info ----
 
         model_name = model_meta.get(
             "model_name",
@@ -1682,9 +1568,7 @@ with tab_predict:
         st.markdown("---")
 
 
-        # ====================================================
-        # INPUTS
-        # ====================================================
+        # ---- Inputs ----
 
         st.markdown(
             "### 📝 Job Information"
@@ -1693,9 +1577,7 @@ with tab_predict:
         input_col1, input_col2 = st.columns(2)
 
 
-        # ----------------------------------------------------
-        # LEFT INPUTS
-        # ----------------------------------------------------
+        # ---- Left inputs ----
 
         with input_col1:
 
@@ -1742,9 +1624,7 @@ with tab_predict:
             )
 
 
-        # ----------------------------------------------------
-        # RIGHT INPUTS
-        # ----------------------------------------------------
+        # ---- Right inputs ----
 
         with input_col2:
 
@@ -1818,9 +1698,7 @@ with tab_predict:
             )
 
 
-        # ====================================================
-        # SENIORITY AND COMPANY
-        # ====================================================
+        # ---- Seniority and company ----
 
         has_company_inputs = "Sector" in model_meta.get(
             "categorical_features",
@@ -1849,8 +1727,8 @@ with tab_predict:
                 REVENUE_ORDER,
             )
 
-            # Start from the most common value in the dataset, so the
-            # default combination looks like a typical posting.
+            # Default to the most common value in the data, so the starting
+            # combination looks like a normal posting.
             def most_common(column):
                 if column in df.columns and df[column].notna().any():
                     return df[column].mode().iloc[0]
@@ -1908,9 +1786,7 @@ with tab_predict:
             )
 
 
-        # ====================================================
-        # SKILLS
-        # ====================================================
+        # ---- Skills ----
 
         st.markdown(
             "### 🛠️ Technical Skills"
@@ -1940,9 +1816,7 @@ with tab_predict:
         )
 
 
-        # ====================================================
-        # INPUT PREVIEW
-        # ====================================================
+        # ---- Input preview ----
 
         with st.expander(
             "🔍 Preview model input"
@@ -1977,9 +1851,7 @@ with tab_predict:
             )
 
 
-        # ====================================================
-        # PREDICT BUTTON
-        # ====================================================
+        # ---- Predict button ----
 
         st.markdown("")
 
@@ -1995,9 +1867,7 @@ with tab_predict:
 
             try:
 
-                # --------------------------------------------
-                # BUILD INPUT ROW
-                # --------------------------------------------
+                # ---- Build the input row ----
 
                 row = build_model_row(
                     role_input,
@@ -2017,19 +1887,14 @@ with tab_predict:
                 )
 
 
-                # --------------------------------------------
-                # CREATE DATAFRAME
-                # --------------------------------------------
+                # ---- Make the dataframe ----
 
                 input_df = pd.DataFrame(
                     [row]
                 )
 
 
-                # --------------------------------------------
-                # IMPORTANT:
-                # EXACT FEATURE ORDER
-                # --------------------------------------------
+                # ---- Same column order as training ----
 
                 expected_features = model_meta.get(
                     "all_features",
@@ -2064,9 +1929,7 @@ with tab_predict:
                 ]
 
 
-                # --------------------------------------------
-                # PREDICTION
-                # --------------------------------------------
+                # ---- Prediction ----
 
                 prediction = float(
                     model.predict(
@@ -2075,16 +1938,14 @@ with tab_predict:
                 )
 
 
-                # Salary cannot logically be negative.
+                # Salary can't be negative.
                 prediction = max(
                     prediction,
                     0,
                 )
 
 
-                # --------------------------------------------
-                # APPROXIMATE ERROR BAND
-                # --------------------------------------------
+                # ---- Error band ----
 
                 lower = max(
                     prediction - test_mae,
@@ -2096,9 +1957,7 @@ with tab_predict:
                 )
 
 
-                # --------------------------------------------
-                # RESULT
-                # --------------------------------------------
+                # ---- Result ----
 
                 st.markdown("---")
 
@@ -2106,11 +1965,7 @@ with tab_predict:
                     "### 🎯 Prediction Result"
                 )
 
-                # Flattened to column 0, single continuous HTML
-                # block with no blank lines in the middle — this
-                # is the same fix as the hero header above and is
-                # what was rendering as raw "<div ...>" text
-                # in the "Prediction Result" screenshot.
+                # Keep this HTML at column 0 with no blank lines, same reason as the hero header.
                 st.markdown(
 f"""
 <div class="prediction-card">
@@ -2125,12 +1980,8 @@ Approximate MAE-based range:
 unsafe_allow_html=True,
                 )
 
-                # --------------------------------------------
-                # AUTO-GENERATED NARRATIVE
-                # --------------------------------------------
-                # Compares this prediction against the average
-                # salary in the currently filtered dataset, so the
-                # number has context instead of standing alone.
+                # ---- Insight text ----
+                # Compare with the average of the filtered postings, so the number has some context.
 
                 filtered_avg_salary = filtered["Avg_Salary"].mean()
 
@@ -2163,13 +2014,9 @@ unsafe_allow_html=True,
                 )
 
 
-                # --------------------------------------------
-                # PREDICTED SALARY CHART
-                # --------------------------------------------
-                # Plots the predicted value against the salary
-                # distribution of the postings currently in view, so
-                # the single number above has visual context: is it
-                # a typical salary, or an outlier on either end?
+                # ---- Prediction chart ----
+                # Plot the prediction on the salary histogram to show whether it's typical
+                # or at one extreme.
 
                 st.markdown(
                     "#### 📊 Your Prediction In Context"
@@ -2238,9 +2085,7 @@ unsafe_allow_html=True,
                 plt.close(fig)
 
 
-                # --------------------------------------------
-                # RESULT METRICS
-                # --------------------------------------------
+                # ---- Result metrics ----
 
                 r1, r2, r3 = st.columns(3)
 
@@ -2269,13 +2114,8 @@ unsafe_allow_html=True,
                     )
 
 
-                # --------------------------------------------
-                # JOB DETAILS SUMMARY
-                # --------------------------------------------
-                # Shows exactly what inputs the prediction above
-                # was based on — role, state, experience, and the
-                # other job characteristics — so the result is
-                # never shown without its context.
+                # ---- Job details ----
+                # Show the inputs the prediction was based on.
 
                 st.markdown(
                     "#### 📋 Based On These Job Details"
@@ -2332,9 +2172,7 @@ unsafe_allow_html=True,
                     )
 
 
-                # --------------------------------------------
-                # SELECTED SKILLS
-                # --------------------------------------------
+                # ---- Selected skills ----
 
                 st.markdown(
                     "#### 💻 Selected Skills"
@@ -2361,9 +2199,7 @@ unsafe_allow_html=True,
                     )
 
 
-                # --------------------------------------------
-                # DISCLAIMER
-                # --------------------------------------------
+                # ---- Disclaimer ----
 
                 st.info(
                     "The range above is based on the model's "
@@ -2383,9 +2219,7 @@ unsafe_allow_html=True,
                 st.exception(error)
 
 
-# ============================================================
-# RAW DATA TAB
-# ============================================================
+# ---- Raw data tab ----
 
 with tab_data:
 
@@ -2406,9 +2240,7 @@ with tab_data:
     )
 
 
-    # --------------------------------------------------------
-    # CSV DOWNLOAD
-    # --------------------------------------------------------
+    # ---- CSV download ----
 
     csv = (
         filtered
@@ -2428,10 +2260,8 @@ with tab_data:
     )
 
 
-# ============================================================
-# FOOTER
-# ============================================================
-# Flattened to column 0 for consistency/safety, same fix as above.
+# ---- Footer ----
+# Keep this at column 0, same reason as above.
 
 st.markdown(
 """
