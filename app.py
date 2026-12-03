@@ -362,8 +362,7 @@ st.markdown(
 Explore salaries, job roles, experience,
 technical skills, locations, and hiring trends.
 <br>
-Use the AI salary predictor to estimate compensation
-for a hypothetical job posting.
+Use the machine learning salary predictor to estimate compensation for a hypothetical job posting.
 </div>
 </div>
 """,
@@ -1443,7 +1442,7 @@ with tab_geo:
 with tab_predict:
 
     st.subheader(
-        "🔮 AI Salary Predictor"
+        "🔮 Salary Predictor"
     )
 
     st.write(
